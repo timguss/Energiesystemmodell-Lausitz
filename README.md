@@ -38,31 +38,17 @@ Users interact with the system through two frontend interfaces:
 ## System Architecture
 
 ```
-┌────────────────────────┐
-│   Browser / User       │
-│   (Landing / Dashboard)│
-└──────────┬─────────────┘
-           │ HTTP
-┌──────────▼─────────────┐
-│   Flask Server         │
-│   (Raspberry Pi/Laptop)│
-│   app.py + routes/     │
-└──────────┬─────────────┘
-           │ HTTP (WiFi AP)
-┌──────────▼─────────────┐
-│   ESP Host             │
-│   (WiFi Access Point + │
-│    ESP-NOW Gateway)    │
-└──┬──────┬──────┬───┬───┘
-   │      │      │   │
-   │   ESP-NOW   │   │
-┌──▼─┐ ┌──▼─┐ ┌─▼─┐ ┌▼──┐ ┌─▼─┐
-│ESP1│ │ESP2│ │ESP3│ │ESP4│ │ESP5│
-│8x  │ │4x  │ │4x  │ │5x  │ │7x  │
-│Relay│ │Relay│ │Relay│ │Relay│ │Strip│
-│NTC │ │NTC │ │Motor│ │5x  │ │    │
-│RS232│ │    │ │Wind │ │Sensor│ │    │
-└────┘ └────┘ └────┘ └────┘ └────┘
+Browser (landing, dashboard, fluesse, systemsteuerung)
+   │ HTTP
+Flask server (Raspberry Pi / laptop), app.py + routes/
+   │ HTTP over the Host's WiFi AP
+ESP Host (access point + ESP-NOW gateway)
+   │ ESP-NOW
+   ├── ESP1  8 relays, 1x NTC, RS232 (MFC)
+   ├── ESP2  4 relays, 1x NTC
+   ├── ESP3  5 outputs, 2x NTC, train motor
+   ├── ESP4  8 relay channels, 5x 4-20 mA sensors, flow meter input
+   └── ESP5  8x WS2812B LED strips
 ```
 
 ### Communication Flow
@@ -84,15 +70,16 @@ ESP-NOW allows direct peer-to-peer communication between ESP32 devices without r
 - **Real-time relay control** — Toggle individual relays on any client ESP via the web UI
 - **Scenario execution** — Execute multi-step action sequences (with delays) defined in `scenarios.json`
 - **Sensor monitoring** — Live readings from 4–20 mA current-loop sensors calibrated to bar/cm values
-- **Temperature monitoring** — NTC thermistor readings from ESP1 and ESP2
-- **Flow measurement** — Pulse-counting flow meter on ESP4 (L/min)
+- **Temperature monitoring** — NTC thermistor readings from ESP1, ESP2 and ESP3
+- **Flow measurement** — Pulse-counting flow meter input on ESP4 (currently not working, K-factor uncalibrated)
 - **Motor PWM control** — Variable-speed and direction control of a DC motor on ESP3
-- **Wind pin control** — Digital on/off control of a wind output on ESP3
+- **Wind control** — Wind output on ESP3; wind turbine LED and motor on ESP4
 - **RS232 communication** — Send raw serial commands to an MFC (Mass Flow Controller) via ESP1
 - **LED flow visualization** — Physical LED strips on ESP5 dynamically mirror website energy flows
 - **ACK-based relay confirmation** — The Host waits up to 1500 ms for a relay state acknowledgment from the client before confirming success
 - **Device online/offline tracking** — Automatic offline detection after 10 seconds without heartbeat
-- **Two UI modes** — Thematic landing page for operators; technical dashboard for developers/engineers
+- **Four pages** — Landing page, technical dashboard, energy flow view and system control
+- **Simulator** — Develop without hardware using a local ESP Host simulator
 - **Selective polling** — Frontend only polls devices that have previously been seen online, reducing unnecessary requests
 
 ---
@@ -101,35 +88,35 @@ ESP-NOW allows direct peer-to-peer communication between ESP32 devices without r
 
 ### ESP32 Devices
 
-| Device   | Role                     | Relays | Special Functions              |
-|----------|--------------------------|--------|-------------------------------|
-| ESP Host | Central gateway / HTTP server | —  | WiFi AP, ESP-NOW hub           |
-| ESP1     | Gas plant controller     | 8      | NTC temperature, RS232 (MFC)  |
-| ESP2     | Coal plant controller    | 4      | NTC temperature               |
-| ESP3     | Wind / Train controller  | 4      | DC motor (L298N), wind pin    |
-| ESP4     | Electrolyzer controller  | 6      | 5× 4–20 mA sensors, flow meter |
-| ESP5     | LED Strip controller     | —      | 7× WS2812B strips for flows    |
+| Device   | Role | Outputs | Special Functions |
+|----------|------|---------|-------------------|
+| ESP Host | Central gateway | — | WiFi AP, HTTP server, ESP-NOW hub |
+| ESP1     | Gas plant | 8 relays | NTC, RS232 (MFC) |
+| ESP2     | Coal plant | 4 relays | NTC |
+| ESP3     | Lake / wind / train | 4 relays + wind output | 2x NTC, train motor (L298N) |
+| ESP4     | Electrolyzer | 8 channels | 5x 4–20 mA sensors, flow meter, pump (PWM) |
+| ESP5     | LED controller | — | 8x WS2812B strips |
 
 ### Relays
 
-- **ESP1:** Ventil-1, Ventil-2, Heizstab, Zünder, Gasventil, Kühler, MFC, (Unbelegt)
+- **ESP1:** Ventil-1, Ventil-2, Heizstab, Zünder, Gasventil, Kühler, MFC, Unbelegt
 - **ESP2:** Kühler-Kohle, Ventil Turbine, Ventil-Kohle, Heizstab-Kohle
-- **ESP3:** Relais 2–5 (general purpose)
-- **ESP4:** Elektrolyseur (High-Trigger), Tank füllen, Tank leeren, Durchschalten, Lüfter, Elekrolyseur-Pumpe
+- **ESP3:** Pumpe 1, Pumpe 2, Ventil 1, Ventil 2, Wind (firmware labels the first four "Relais 2–5")
+- **ESP4:** Elektrolyseur, Außen, Mitte, Innen (firmware names; the web app calls indices 1–3 Tank füllen, Tank leeren, Durchschalten), Lüfter, Elektrolyseur-Pumpe, Windrad-LED, Windrad-Motor
 
 ### Sensors & Actuators
 
-| Component         | Device | Interface     | Notes                                      |
-|-------------------|--------|---------------|--------------------------------------------|
-| NTC Thermistors   | ESP1, ESP2 | ADC (GPIO34) | β=3950, R₀=10kΩ, voltage divider with 10kΩ |
-| 4–20 mA Sensors   | ESP4   | ADC (5× pins) | 165Ω shunt resistor, calibrated per sensor |
-| Pressure Sensors  | ESP4   | 4–20 mA      | Sensors 0–2: pressure (bar)                |
-| Ultrasonic Sensors| ESP4   | 4–20 mA      | Sensors 3–4: distance (cm)                 |
-| Flow Meter        | ESP4   | GPIO17 (interrupt) | Pulse-counting, NPN output, FALLING edge |
-| DC Motor          | ESP3   | L298N (PWM)  | ENA=GPIO32, IN1=GPIO25, IN2=GPIO26        |
-| Wind Output       | ESP3   | GPIO27        | Digital on/off                             |
-| RS232 / MFC       | ESP1   | UART2 (38400 baud) | RX=GPIO16, TX=GPIO17                  |
-| Standalone Pressure Sensors | External | ADC (GPIO 33–35) | 3× sensors, shared zero point |
+| Component | Device | Pins | Notes |
+|-----------|--------|------|-------|
+| NTC thermistors | ESP1, ESP2 | GPIO34 | β=3950, R₀=10kΩ, 10kΩ divider |
+| NTC thermistors | ESP3 | GPIO34, GPIO35 | Same values |
+| 4–20 mA sensors | ESP4 | GPIO36, 39, 34, 35, 32 | 165Ω shunt; 0–2 pressure (bar), 3–4 ultrasonic distance (cm) |
+| Flow meter | ESP4 | GPIO17 (interrupt) | FALLING edge; currently not working |
+| Electrolyzer pump | ESP4 | ENB=26, IN1=14, IN2=25 | L298N, fixed duty (2.5 V of 12 V), 20 kHz |
+| Train motor | ESP3 | ENA=32, IN1=25, IN2=26 | L298N, 1 kHz PWM |
+| Wind output | ESP3 | GPIO27 | Digital, active high |
+| RS232 / MFC | ESP1 | RX=16, TX=17 | 38400 baud |
+| LED strips 0–7 | ESP5 | GPIO23, 22, 21, 19, 18, 5, 4, 16 | WS2812B; strip 6 (coal) currently not working |
 
 ---
 
@@ -137,18 +124,18 @@ ESP-NOW allows direct peer-to-peer communication between ESP32 devices without r
 
 ### Backend
 - **Python 3** with **Flask 3.0**
-- **Requests 2.31** for HTTP communication with the ESP Host
+- **Requests 2.33** for HTTP communication with the ESP Host
 - Blueprint-based modular routing (`routes/relays.py`, `routes/scenarios.py`, `routes/leds.py`, `routes/esp3.py`, `routes/debug.py`)
 
 ### Frontend
 - Vanilla **HTML5 / CSS3 / JavaScript** (no framework dependencies)
-- Two pages: `landing.html` (operator UI) + `dashboard.html` (technical UI)
-- Polling-based state updates (default: 3–5 second intervals)
+- Four pages: `landing.html`, `dashboard.html`, `fluesse.html`, `systemsteuerung.html`
+- Polling-based state updates (landing page: every 5 seconds)
 - Google Fonts (Inter)
 
 ### ESP Firmware
 - **Arduino framework** for ESP32 (Arduino IDE / PlatformIO)
-- Libraries: `WiFi.h`, `esp_now.h`, `WebServer.h`, `esp_mac.h`
+- Libraries: `WiFi.h`, `esp_now.h`, `WebServer.h`, `esp_mac.h`, `FastLED` (ESP5)
 
 ### Communication Protocols
 
@@ -167,13 +154,14 @@ ESP-NOW allows direct peer-to-peer communication between ESP32 devices without r
 
 - Python 3.9+
 - Arduino IDE (2.x recommended) or PlatformIO with ESP32 board support
+- ESP32 Arduino core 3.x (the sketches use `ledcAttach`) and the FastLED library
 - ESP32 boards flashed with the appropriate firmware
 
 ### 1. Flash the ESP Firmware
 
 #### Step 1 — Flash client ESPs first
 
-Flash each client ESP (`ESP_1`, `ESP_2`, `ESP_3`, `ESP_4`) with its corresponding `.ino` sketch. After flashing, open the Serial Monitor at **115200 baud** and note the MAC address printed on boot:
+Flash each client ESP (`ESP_1` to `ESP_5`) with its corresponding `.ino` sketch. After flashing, open the Serial Monitor at **115200 baud** and note the MAC address printed on boot:
 
 ```
 ESP-NOW MAC: AA:BB:CC:DD:EE:FF
@@ -187,19 +175,13 @@ Open `ESP_Host/ESP_Host.ino` and enter the MAC addresses you recorded:
 uint8_t MAC_ESP1[6] = {0x84, 0x1F, 0xE8, 0x26, 0x58, 0xD8};
 uint8_t MAC_ESP2[6] = {0x20, 0x43, 0xA8, 0x6A, 0xFB, 0xDC};
 uint8_t MAC_ESP3[6] = {0x20, 0xE7, 0xC8, 0x6B, 0x4F, 0x18};
-uint8_t MAC_ESP4[6] = {0x8C, 0x4F, 0x00, 0x2E, 0x59, 0xE8};
-uint8_t MAC_ESP5[6] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00}; // Update with ESP5 MAC
+uint8_t MAC_ESP4[6] = {0x20, 0x43, 0xA8, 0x6B, 0x04, 0x94};
+uint8_t MAC_ESP5[6] = {0x20, 0xE7, 0xC8, 0x6B, 0x5D, 0x28};
 ```
 
-Then flash the Host ESP.
+#### Step 3 — Set the WiFi credentials
 
-#### ESP Host WiFi AP Credentials (default)
-
-```
-SSID:     ESP-HOST
-Password: espHostPass
-Channel:  1
-```
+Copy `ESP_Host/secrets.h.example` to `ESP_Host/secrets.h` and set `AP_SSID` and `AP_PASSWORD` (at least 8 characters). `secrets.h` is ignored by git. Then flash the Host ESP.
 
 > **Important:** ESP-NOW and the WiFi AP must operate on the same channel (channel 1 by default). All client ESPs must also use channel 1.
 
@@ -207,7 +189,7 @@ Channel:  1
 
 #### Connect to the ESP Host's WiFi AP
 
-Connect your Raspberry Pi or laptop to the `ESP-HOST` WiFi network.
+Connect your Raspberry Pi or laptop to the Host's WiFi network (your `AP_SSID`).
 
 #### Install Python dependencies
 
@@ -216,12 +198,21 @@ cd programmierung/website
 pip install -r requirements.txt
 ```
 
-#### Configure the host IP (if needed)
+#### Configure the host address
 
-The default host IP is `http://192.168.4.1` (the ESP Host's AP address). Edit `config.py` if your setup differs:
+`config.py` currently points to the **local simulator**. For real hardware, change it:
 
 ```python
-HOST = "http://192.168.4.1"
+HOST = "http://192.168.4.1"      # real ESP Host
+# HOST = "http://localhost:8001" # simulator
+```
+
+#### Running without hardware
+
+```bash
+cd programmierung/simulator
+pip install -r requirements.txt
+python esp_simulator.py          # http://localhost:8001
 ```
 
 #### Run the Flask server
@@ -242,39 +233,34 @@ The server starts on `http://0.0.0.0:8000`. Open a browser and navigate to `http
 |--------------|----------------------------------------------------------|
 | `/`          | Landing page — thematic system cards, scenarios, sensors |
 | `/dashboard` | Technical dashboard — direct relay/motor/RS232 control   |
+| `/fluesse`   | Energy flow view, mirrored on the LED strips |
+| `/systemsteuerung` | System control page |
 
 ### Scenario Execution
 
 Scenarios are defined in `scenarios.json` as ordered lists of actions. Available action types:
 
-| Type    | Fields                    | Description                        |
-|---------|---------------------------|------------------------------------|
-| `relay` | `global_idx` or `name`, `val` | Switch a relay on (1) or off (0) |
-| `delay` | `ms`                      | Wait for the given milliseconds    |
-| `wind`  | `val`                     | Turn wind output on or off         |
-| `train` | `pwm`, `dir`              | Set motor speed and direction      |
+| Type | Fields | Description |
+|------|--------|-------------|
+| `relay` | `device` + `idx` (or `name`), `val` | Switch a relay on (1) or off (0) |
+| `delay` | `ms` | Wait |
+| `train` | `pwm`, `dir` | Set motor speed and direction |
+| `wait_sensor` | `sensor_id`, `condition`, `value`, `timeout_ms` | Wait until a sensor meets a condition (sensor IDs in `config.py`) |
 
-Example scenario definition:
+Example:
 
 ```json
-"kohlekraftwerk_startup": {
-  "name": "Kohlekraftwerk Start",
+"example": {
+  "name": "Example",
   "actions": [
-    { "type": "relay", "global_idx": 9, "val": 1 },
+    { "type": "relay", "device": "esp2", "idx": 0, "val": 1 },
     { "type": "delay", "ms": 1500 },
-    { "type": "relay", "global_idx": 10, "val": 1 }
+    { "type": "relay", "device": "esp2", "idx": 1, "val": 1 }
   ]
 }
 ```
 
-### Global Relay Index Mapping
-
-| Global Index | Device | Device Index | Name               |
-|-------------|--------|--------------|--------------------|
-| 1–8         | ESP1   | 0–7          | Ventil-1 … Unbelegt |
-| 9–12        | ESP2   | 0–3          | Kühler-Kohle … Heizstab-Kohle |
-| 13–18       | ESP4   | 0–5          | Elektrolyseur … Elekrolyseur-Pumpe |
-| 19–22       | ESP3   | 0–3          | Relais 2–5         |
+Relays are addressed by device and zero-based index, in the order listed under [Relays](#relays).
 
 ---
 
@@ -286,7 +272,7 @@ All endpoints are served by the Flask server on port 8000.
 
 | Method | Endpoint         | Body / Params                            | Description                        |
 |--------|------------------|------------------------------------------|------------------------------------|
-| POST   | `/api/relay/set` | `{ "global_idx": 1, "val": 1 }`          | Set a relay on or off              |
+| POST   | `/api/relay/set` | `{ "device": "esp1", "idx": 0, "val": 1 }`| Set a relay on or off              |
 
 ### Device State
 
@@ -295,17 +281,14 @@ All endpoints are served by the Flask server on port 8000.
 | GET    | `/api/device_state/<device>` | Get last known state of `esp1`–`esp4`  |
 | GET    | `/api/device_meta/<device>`  | Get relay count and names for a device |
 
-**Example response for `esp4`:**
+**Example response for `esp4`** (`pressure` holds cm for the ultrasonic sensors):
 ```json
 {
   "code": 200,
   "body": {
-    "relays": [0, 1, 0, 0, 1],
-    "sensors": [
-      { "current": 8.45, "pressure": 1.23 },
-      ...
-    ],
-    "flow": 3.5
+    "sensors": [ { "current": 8.45, "pressure": 1.39 } ],
+    "relays": [0, 1, 0, 0, 1, 0, 0, 0],
+    "flow": 0.0
   },
   "offline": false
 }
@@ -322,8 +305,7 @@ All endpoints are served by the Flask server on port 8000.
 
 | Method | Endpoint              | Body                              | Description              |
 |--------|-----------------------|-----------------------------------|--------------------------|
-| GET    | `/api/esp3/state`     | —                                 | Get wind and motor state |
-| POST   | `/api/esp3/set_wind`  | `{ "val": 1 }`                    | Turn wind on or off      |
+| GET    | `/api/esp3/state`     | —                                 | Get ESP3 state (outputs, motor, temperatures) |
 | POST   | `/api/esp3/set_pwm`   | `{ "pwm": 128, "dir": 1 }`        | Set motor speed/direction|
 
 ### RS232
@@ -349,49 +331,29 @@ All endpoints are served by the Flask server on port 8000.
 ```
 .
 ├── README.md
+├── verkabelung/                  # Wiring diagrams (Fritzing, PDF, PNG)
 └── programmierung/
+    ├── todo.md
     ├── esp code/
-    │   ├── ESP_Host/
-    │   │   └── ESP_Host.ino         # Central gateway: WiFi AP + ESP-NOW hub + HTTP server
-    │   ├── ESP_1/
-    │   │   └── ESP_1.ino            # 8× relay, NTC temp, RS232 (MFC)
-    │   ├── ESP_2/
-    │   │   └── ESP_2.ino            # 4× relay, NTC temp
-    │   ├── ESP_3/
-    │   │   └── ESP_3.ino            # 4× relay, DC motor, wind output
-    │   ├── ESP_4/
-    │   │   └── ESP_4.ino            # 5× relay, 5× 4–20mA sensors, flow meter
-    │   ├── ESP_5/
-    │   │   └── ESP_5.ino            # 7× LED strip controller
-    │   ├── Drucksensoren/
-    │   │   └── Drucksensoren.ino    # Standalone pressure sensor test sketch
-    │   ├── Ralays-4/
-    │   │   └── Ralays-4.ino         # Simple 4-relay cycling test sketch
-    │   └── tests/
-    │       ├── layout.html          # Standalone HTML UI prototype
-    │       └── test/
-    │           └── test.ino         # Flow meter calibration sketch
+    │   ├── ESP_Host/             # ESP_Host.ino, secrets.h.example
+    │   ├── ESP_1/ … ESP_5/       # One sketch per client
+    │   └── Drucksensoren/        # Standalone pressure sensor test sketch
+    ├── simulator/                # ESP Host simulator and its dashboard
     └── website/
-        ├── app.py                   # Flask application entry point
-        ├── config.py                # Central config: HOST, relay map, sensor calibration, scenarios
-        ├── esp_client.py            # Low-level HTTP client for ESP Host communication
-        ├── requirements.txt
-        ├── scenarios.json           # Scenario definitions (actions, delays)
-        ├── routes/
-        │   ├── __init__.py
-        │   ├── relays.py            # /api/relay/set, /api/device_state, /api/device_meta
-        │   ├── scenarios.py         # /api/scenarios, /api/scenario/execute
-        │   ├── esp3.py              # /api/esp3/*, /api/rs232
-        │   └── debug.py             # /api/debug/host, /api/clients
-        ├── static/
-        │   ├── app.js               # Dashboard page JavaScript
-        │   ├── landing.js           # Landing page JavaScript
-        │   ├── style.css            # Dashboard styles
-        │   └── landing.css          # Landing page styles
-        └── templates/
-            ├── dashboard.html       # Technical control dashboard
-            └── landing.html         # Operator-facing landing page
+        ├── app.py, config.py, esp_client.py
+        ├── scenarios.json, requirements.txt
+        ├── routes/               # relays, scenarios, esp3, leds, debug
+        ├── static/               # JavaScript and CSS
+        └── templates/            # landing, dashboard, fluesse, systemsteuerung
 ```
+
+---
+
+## Known Limitations
+
+- The flow meter is not working yet and LED strip 6 (coal) is defective.
+- Continuous MFC flow readout is still in progress; `wait_sensor` on sensor 113 (MFC) gets no value from the real Host.
+- The `wind` scenario action is not supported by the current Host firmware; use a `relay` action instead.
 
 ---
 
