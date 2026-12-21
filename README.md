@@ -349,29 +349,6 @@ All endpoints are served by the Flask server on port 8000.
 
 ---
 
-## Known Limitations
-
-- The flow meter is not working yet and LED strip 6 (coal) is defective.
-- Continuous MFC flow readout is still in progress; `wait_sensor` on sensor 113 (MFC) gets no value from the real Host.
-- The `wind` scenario action is not supported by the current Host firmware; use a `relay` action instead.
-
----
-
-## Future Improvements
-
-- [ ] **WebSocket / Server-Sent Events** — Replace HTTP polling with push-based updates for lower latency and reduced server load
-- [ ] **Authentication** — Add basic auth or token-based access control to the Flask API
-- [ ] **Persistent state storage** — Log relay states and sensor readings to a database (e.g. SQLite or InfluxDB) for historical analysis
-- [ ] **Flow meter calibration UI** — Allow the K_FACTOR to be set from the web UI without reflashing firmware
-- [ ] **RS232 command library** — Build a structured command library for the MFC instead of raw hex input
-- [ ] **Sensor calibration UI** — Allow `i_zero`, `i_full`, and `max_val` to be adjusted at runtime via the dashboard
-- [ ] **ESP4 pressure display on landing page** — Wire up the existing sensor cards to show live pressure bar graphs
-- [ ] **Scenario editor** — UI for creating and editing scenarios without manually editing `scenarios.json`
-- [ ] **Multi-language support** — Currently the UI is in German; adding English would increase accessibility
-- [ ] **OTA firmware updates** — Enable over-the-air updates for the ESP devices
-
----
-
 ## License
 
 This project is currently unlicensed. Add a `LICENSE` file to define usage terms.
